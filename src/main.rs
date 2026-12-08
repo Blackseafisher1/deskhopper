@@ -36,7 +36,7 @@ use windows::Win32::{
     },
     UI::WindowsAndMessaging::{
         MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MESSAGEBOX_STYLE, GetForegroundWindow,
-        IsWindow, IsWindowVisible, GetWindowLongW, GWL_STYLE, BringWindowToTop, SetForegroundWindow, WS_CHILD,
+        IsWindow, IsWindowVisible, GetWindowLongW, GWL_STYLE, WS_CHILD,
         EnumWindows, GetWindowTextW, PeekMessageW, PM_REMOVE, TranslateMessage, DispatchMessageW, HHOOK, MSG,
         WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_QUIT,
         CallNextHookEx, KBDLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
@@ -406,24 +406,11 @@ fn handle_move_window_wrapping(direction: i64) {
     }
 }
 
-fn handle_switch_to_desktop(target_desktop_idx_0_based: usize, last_active_map: &LastActiveWindowMap) {
+fn handle_switch_to_desktop(target_desktop_idx_0_based: usize, _last_active_map: &LastActiveWindowMap) {
     info!("Attempting to SWITCH to desktop index: {}", target_desktop_idx_0_based);
 
-    // 1. Store the current foreground window for the *current* desktop before switching
-    if let Ok(current_desktop_before_switch) = winvd::get_current_desktop() {
-        let current_desktop_id_before_switch = current_desktop_before_switch.get_index();
-        let current_fg_hwnd = unsafe { GetForegroundWindow() };
-        if current_fg_hwnd.0 != std::ptr::null_mut() { // Check if HWND is not null
-             info!("Remembering HWND {:?} for desktop ID {:?}", current_fg_hwnd, current_desktop_id_before_switch);
-            let mut map_guard = last_active_map.lock().unwrap_or_else(|poisoned| {
-                warn!("Mutex for last_active_windows_map was poisoned in handle_switch (store). Recovering.");
-                poisoned.into_inner()
-            });
-            map_guard.insert(current_desktop_id_before_switch.unwrap(), current_fg_hwnd);
-        }
-    } else {
-        warn!("Could not get current desktop ID before switch to store last active window.");
-    }
+    // No focus manipulation whatsoever: only switch desktops and leave
+    // focus and Z-order entirely to Windows.
 
     let mut switched_successfully = false;
 
@@ -480,116 +467,19 @@ fn handle_switch_to_desktop(target_desktop_idx_0_based: usize, last_active_map: 
     }
 
     if switched_successfully {
-        info!("Switched successfully");
-        // Get the ID of the desktop we just switched to
-        let new_desktop_id_for_focus = match winvd::get_current_desktop() {
-            Ok(current_desktop) => Some(current_desktop.get_index().unwrap()),
-            Err(e) => {
-                warn!("Could not determine current desktop ID after switch to attempt focus: {:?}", e);
-                None
-            }
-        };
-
-        info!("New desktop {:?}", new_desktop_id_for_focus);
-
-        if let Some(desktop_id_to_focus) = new_desktop_id_for_focus {
-            std::thread::sleep(std::time::Duration::from_millis(100)); 
-            if let Err(e) = focus_a_window_on_current_desktop(desktop_id_to_focus, last_active_map) {
-                warn!("Could not focus a window on the new desktop {}: {}", target_desktop_idx_0_based, e);
-            }
-        } else {
-            warn!("Could not determine current desktop ID after switch to attempt focus.");
-        }
+        info!("Switched successfully; leaving focus and Z-order untouched.");
     }
 }
 
-extern "system" fn enum_windows_proc_focus(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let data = unsafe { &mut *(lparam.0 as *mut EnumCallbackData) };
-    if data.found_hwnd.is_some() { return FALSE; }
-
-    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
-        if (style & WS_CHILD.0) != 0 { return TRUE; }
-        
-        let mut title_buffer: [u16; 128] = [0; 128];
-        if unsafe { GetWindowTextW(hwnd, &mut title_buffer) } == 0 { return TRUE; }
-
-        match get_desktop_by_window(hwnd) {
-            Ok(desktop) if desktop.get_index().unwrap() == data.target_desktop_id => {
-                info!("EnumWindows: Found candidate window {:?} ('{}') on target desktop {:?}.", 
-                    hwnd, OsString::from_wide(&title_buffer).to_string_lossy(), desktop.get_index().unwrap());
-                data.found_hwnd = Some(hwnd);
-                return FALSE; 
-            }
-            _ => {}
-        }
-    }
-    TRUE 
+// Focus handling fully removed: switching desktops never touches focus,
+// foreground windows, or Z-order. These stubs remain only so existing call
+// sites compile; they intentionally do nothing.
+extern "system" fn enum_windows_proc_focus(_hwnd: HWND, _lparam: LPARAM) -> BOOL {
+    TRUE
 }
 
 // Updated to accept and use the last_active_map
-fn focus_a_window_on_current_desktop(current_desktop_id: u32, last_active_map: &LastActiveWindowMap) -> Result<()> {
-    info!("Attempting to focus a window on desktop ID: {:?}", current_desktop_id);
-
-    // 1. Try to focus the last active window for this desktop
-    let remembered_hwnd_option: Option<HWND> = { // Scope for mutex guard
-        let map_guard = last_active_map.lock().unwrap_or_else(|poisoned| {
-            warn!("Mutex for last_active_windows_map was poisoned. Recovering.");
-            poisoned.into_inner()
-        });
-        map_guard.get(&current_desktop_id).copied()
-    };
-
-    if let Some(remembered_hwnd) = remembered_hwnd_option {
-        info!("Found remembered HWND: {:?} for desktop {:?}", remembered_hwnd, current_desktop_id);
-        // Validate the remembered window
-        let is_valid_window = unsafe { IsWindow(remembered_hwnd) }.as_bool();
-        let is_visible = unsafe { IsWindowVisible(remembered_hwnd) }.as_bool();
-        let style = unsafe { GetWindowLongW(remembered_hwnd, GWL_STYLE) } as u32;
-        let is_not_child = (style & WS_CHILD.0) == 0;
-
-        if is_valid_window && is_visible && is_not_child {
-            match get_desktop_by_window(remembered_hwnd) {
-                Ok(desktop_id_of_remembered) if desktop_id_of_remembered.get_index().unwrap() == current_desktop_id => {
-                    info!("Attempting to set foreground to remembered window: {:?}", remembered_hwnd);
-                    unsafe { BringWindowToTop(remembered_hwnd) };
-                    if unsafe { SetForegroundWindow(remembered_hwnd) }.as_bool() {
-                        info!("Successfully set foreground to remembered window {:?}", remembered_hwnd);
-                        return Ok(()); // Focus successful
-                    } else {
-                        warn!("Failed to set foreground to remembered window {:?}.", remembered_hwnd);
-                    }
-                }
-                Ok(other_id) => warn!("Remembered window {:?} is now on a different desktop: {:?}", remembered_hwnd, other_id),
-                Err(e) => warn!("Could not get desktop ID for remembered window {:?}: {:?}", remembered_hwnd, e),
-            }
-        } else {
-            info!("Remembered window {:?} is no longer valid/visible/suitable.", remembered_hwnd);
-        }
-    } else {
-        info!("No remembered window for desktop ID: {:?}", current_desktop_id);
-    }
-    
-    // 2. Fallback: Enumerate windows if remembered window focus failed or no remembered window
-    info!("Falling back to EnumWindows to find a window on desktop ID: {:?}", current_desktop_id);
-    let mut callback_data = EnumCallbackData {
-        target_desktop_id: current_desktop_id,
-        found_hwnd: None,
-    };
-
-    unsafe { EnumWindows(Some(enum_windows_proc_focus), LPARAM(&mut callback_data as *mut _ as isize)) };
-
-    if let Some(hwnd_to_focus) = callback_data.found_hwnd {
-        info!("EnumWindows found: {:?}. Attempting to set foreground.", hwnd_to_focus);
-        unsafe { BringWindowToTop(hwnd_to_focus) }; 
-        if unsafe { SetForegroundWindow(hwnd_to_focus) }.as_bool() {
-            info!("Successfully set foreground window to {:?} via EnumWindows", hwnd_to_focus);
-        } else {
-            warn!("Failed to set foreground window to {:?} (found via EnumWindows).", hwnd_to_focus);
-        }
-    } else {
-        info!("No suitable window found on desktop {:?} via EnumWindows to focus.", current_desktop_id);
-    }
+fn focus_a_window_on_current_desktop(_current_desktop_id: u32, _last_active_map: &LastActiveWindowMap) -> Result<()> {
     Ok(())
 }
 

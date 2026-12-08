@@ -1,6 +1,6 @@
 # DeskHopper
 
-DeskHopper is a lightweight, background utility for Windows 10/11 that enhances your virtual desktop workflow. It allows you to quickly switch between virtual desktops and move your active windows to different desktops using global hotkeys. It also remembers the last active window on each desktop and attempts to focus it upon switching.
+DeskHopper is a lightweight, background utility for Windows 10/11 that enhances your virtual desktop workflow. It allows you to quickly jump to a specific virtual desktop and move your active windows to another desktop using global hotkeys. It also remembers the last active window on each desktop and attempts to focus it upon switching. It lives in the system tray next to the clock.
 
 ## ✨ Features
 
@@ -10,15 +10,14 @@ DeskHopper is a lightweight, background utility for Windows 10/11 that enhances 
 * **Move Active Window to Virtual Desktop**: Seamlessly move your currently focused window to a specific virtual desktop.
     * `Right Ctrl + Shift + 1` to `Right Ctrl + Shift + 9` to move the window to desktops 1-9.
     * `Right Ctrl + Shift + 0` to move the window to desktop 10.
-* **Next / Previous Desktop**: `Ctrl + Win + Left/Right Arrow` overrides Windows' default hotkey for an instant switch (no sluggish animation), wrapping around at the first/last desktop.
-* **Move Window to Next / Previous Desktop**: `Ctrl + Alt + Left/Right Arrow` moves the focused window to the previous/next desktop (wraps around).
+* **Pin / Unpin Window (on all desktops)**: `Ctrl + Alt + Up` (or `Ctrl + Alt + W`) toggles the focused window so it stays visible on every virtual desktop.
 * **Smart Focus**: Remembers the last active window on each desktop and attempts to restore focus to it when you switch back.
-* **Background Operation**: Runs silently in the background without a console window.
-* **System Tray Control**:
-    * Accessible via a system tray icon.
-    * Right-click context menu with:
-        * "About DeskHopper": Displays application information.
-        * "Exit": Gracefully closes the application.
+* **System Tray**: Runs in the background with a tray icon next to the clock. Left-click it (or use the menu) to open Settings, or use the menu to open **About** or **Quit**.
+* **Instant Switch**: Windows has no setting for "desktop switch only", so when jumping with `Ctrl + <Number>` DeskHopper briefly turns off the *Animate controls and elements inside windows* flag around the switch and restores it immediately. The slide animation is skipped while every other animation (including web/UI) stays on, and your Performance Options setting is never changed permanently.
+* **Headless Background Operation**: Runs silently in the background with no main window and minimal memory footprint.
+* **Move Window to Previous / Next Desktop**: `Ctrl + Alt + Left/Right` moves the focused window one desktop left/right (wraps around).
+* **Next / Previous Desktop**: `Ctrl + Win + Left/Right` switches instantly (no slide animation) and wraps around. The shell reserves this combination, so it is handled by a low-level keyboard hook rather than `RegisterHotKey`.
+* **Single Instance**: Launching a second copy just reports that DeskHopper is already running.
 * **Desktop Creation**: If a target desktop for switching or moving a window doesn't exist, DeskHopper will create the necessary desktops up to the target number.
 
 ## 🚀 Getting Started
@@ -53,66 +52,64 @@ DeskHopper is a lightweight, background utility for Windows 10/11 that enhances 
 ### Running DeskHopper
 
 1.  Navigate to the `target/release/` directory.
-2.  Run `deskhopper.exe`.
-3.  The application will start in the background, and you should see its icon in the system tray.
+2.  Run `deskhopper.exe` — it starts in the background with a **tray icon** next to the clock. Hotkeys are active immediately. Left-click the tray icon to open Settings, or right-click for **Settings / About / Quit**.
+
+### Settings
+
+The Settings window opens from the tray icon (left-click, or **Settings** in the right-click menu). It shows the hotkeys and offers an optional Windows tweak:
+
+* **Cycle windows on `Win+Number`** (instead of the preview popup): the window shows the exact command, lets you **copy** it, and has **Enable** / **Disable** buttons that apply it directly.
+* **About**: shows the version and hotkey summary.
+* The registry change (`LastActiveClick`) takes effect after restarting Explorer or logging off/back on — no automatic restart is performed.
 
 ### Hotkeys
 
-* **Switch to Desktop X**: `Right Ctrl + <Number>` (where `0` maps to desktop 10)
-* **Move Active Window to Desktop X**: `Right Ctrl + Shift + <Number>` (where `0` maps to desktop 10)
-* **Next / Previous Desktop**: `Ctrl + Win + Left/Right Arrow` — overrides Windows' default hotkey for an instant switch without the sluggish animation. Wraps around at the first/last desktop.
-* **Move Window to Next / Previous Desktop**: `Ctrl + Alt + Left/Right Arrow` — moves the focused window to the previous/next desktop (wraps around).
+* **Go to Desktop X**: `Ctrl + <Number>` (where `0` maps to desktop 10)
+* **Move Active Window to Desktop X**: `Ctrl + Shift + <Number>` (where `0` maps to desktop 10)
+* **Move Window to Previous / Next Desktop**: `Ctrl + Alt + Left/Right` (wraps around)
+* **Next / Previous Desktop**: `Ctrl + Win + Left/Right` (wraps around, instant — no slide animation)
+* **Toggle Window on All Desktops (pin/unpin)**: `Ctrl + Alt + Up` (or `Ctrl + Alt + W`)
 
-### Running at Startup (can have edge cases for the low-level hook for Shift+Win+Left/Right in certain conditions not working, like when Task Manager is focused)
+`Ctrl + Win + Left/Right` uses a low-level keyboard hook. The other hotkeys use `RegisterHotKey` and therefore keep working even when an elevated window (e.g. Task Manager) has focus; the arrow switch cannot, and falls back to Windows' animated switch in that case.
+
+### Restarting DeskHopper
+
+DeskHopper runs headless in the tray, so to restart it after an update, use this PowerShell one-liner (it detects the running binary's location automatically):
+
+```powershell
+$p = Get-Process deskhopper -ErrorAction SilentlyContinue
+if ($p) { $exe = $p.Path; $p | Stop-Process -Force; Start-Sleep 1; Start-Process $exe }
+```
+
+### Running at Startup
 
 To have DeskHopper start automatically when Windows boots up:
 
 1.  Press `Win + R` to open the Run dialog.
 2.  Type `shell:startup` and press Enter. This will open your Startup folder.
-3.  Create a shortcut to `deskhopper.exe` (from your `target/release/` folder).
+3.  Create a shortcut to `deskhopper.exe` (from your `target/release/` folder). No arguments are needed.
 4.  Place this shortcut into the Startup folder.
 
-### Running as Administrator (Recommended)
+### No Administrator / UAC Required
 
-DeskHopper intercepts `Ctrl + Win + Left/Right` with a low-level keyboard hook. Because of Windows' User Interface Privilege Isolation (UIPI), a **non-elevated** DeskHopper cannot see keystrokes while an **elevated** window (e.g. Task Manager) is focused — in that case Windows' default switch takes over. Running DeskHopper elevated fixes this. The `Right Ctrl + <Number>` hotkeys work regardless because they use `RegisterHotKey`.
+DeskHopper does **not** need elevation. `Ctrl + <Number>`, `Ctrl + Shift + <Number>`, `Ctrl + Alt + Left/Right` and `Ctrl + Alt + Up/W` are registered through the standard `RegisterHotKey` API, which the system delivers regardless of which window has focus — including elevated windows — with no UAC prompt and no scheduled task to be removed by antivirus or policy.
 
-The recommended way is a Task Scheduler task. You answer the UAC prompt **only once** when the task is created; afterwards DeskHopper starts elevated silently at every logon.
-
-**Option A – current user** (the user running the command must have admin privileges):
-
-```powershell
-schtasks /create /tn "DeskHopper" /tr "C:\full\path\to\deskhopper.exe" /sc onlogon /rl highest /f
-```
-
-**Option B – any user (all users)**, via the Task Scheduler GUI:
-
-1.  `Win + R` → `taskschd.msc`
-2.  Task Scheduler Library → right-click → **Create Task**
-3.  **General** tab: give it a name and check **Run with highest privileges**
-4. **Triggers** tab → New → Begin the task: **At log on** → select **Any user** (or your user for this user only). Set a delay of around `5 seconds` so the tray icon can be created and the program does not try to create the tray icon before the taskbar is initialized.
-5.  **Actions** tab → New → Start a program → browse to `deskhopper.exe`, and set **Start in (optional)** to the folder containing `deskhopper.exe` (its working directory)
-6.  **Conditions** tab → uncheck **Start the task only if the computer is on AC power** and **Stop if the computer switches to battery power**
-7.  OK (answer the UAC prompt once)
-
-Notes:
-
-* **Recommended: install the binary to a stable location** instead of pointing the task at a build folder. Create e.g. `C:\Program Files\Deskhopper\`, copy `deskhopper.exe` there, and point the task at that path (set **Start in** to `C:\Program Files\Deskhopper`). Build/target folders can be wiped by rebuilds, which would break the task.
-* `deskhopper.exe` must stay at the configured path.
-* To remove the task later: `schtasks /delete /tn "DeskHopper" /f`
-* The task's XML lives at `C:\Windows\System32\Tasks\DeskHopper` but is system-protected — always edit via the GUI, `schtasks.exe`, or PowerShell.
+The single exception is the instant desktop switch on `Ctrl + Win + Left/Right`: that combination is reserved by the shell, so it needs the low-level keyboard hook. Because of User Interface Privilege Isolation (UIPI), a non-elevated hook cannot see keys while an **elevated** window (e.g. Task Manager) has focus; while such a window is focused, Windows' own animated switch takes over. Smart Focus therefore never brings an elevated window to the foreground, so switching to a desktop containing Task Manager does not silently disable the arrow hotkeys.
 
 ## ⚙️ Configuration
 
-* **Icon**: As mentioned, place your `icon.ico` in the project root before building.
-* **Hotkeys**: Hotkey combinations are defined in `src/main.rs` within the `register_hotkeys` function. You can modify the source code to change them if desired, then recompile.
+* **Icon**: Place `icon.ico` in the project root before building — it is embedded as the executable's icon.
+* **Hotkeys**: Hotkey combinations are defined in `src/main.rs` in `register_hotkeys`. Modify the source and recompile to change them.
+* **Tray icon**: Loaded from `icon.ico` (embedded in the executable). Clicking the tray icon opens Settings.
 
 ## 🐛 Troubleshooting
 
 * **Linker Errors during build (`link.exe` not found)**: This usually means the Visual Studio Build Tools (Desktop development with C++) are not installed correctly or not found in your PATH. Ensure they are installed and try restarting your terminal or computer.
 * **Hotkeys Not Working**:
-    * Ensure DeskHopper is running (check the system tray).
-    * Check for conflicts with other applications that might be using the same global hotkeys.
-* **Tray Icon Menu Actions Not Working**: Ensure the latest version of the code is compiled, as there were several iterations to get this working reliably.
+    * Ensure DeskHopper is running (check the tray icon next to the clock, or Task Manager for `deskhopper.exe`).
+    * Check for conflicts with other applications that might be using the same global hotkeys. A conflict is logged and does not crash the app.
+    * `Ctrl + Win + Left/Right` cannot override an **elevated** focused window while DeskHopper runs non-elevated (Windows UIPI limitation); the `RegisterHotKey` hotkeys are unaffected.
+* **Tray icon missing**: Explorer sometimes hides new tray icons; click the little `^` arrow in the taskbar to find DeskHopper and optionally pin it.
 
 ## 🤝 Contributing
 
