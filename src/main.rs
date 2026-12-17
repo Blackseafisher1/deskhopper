@@ -56,6 +56,7 @@ enum CustomEvent {
 enum HotkeyAction {
     Switch(usize),      // Target desktop index for switching
     MoveWindow(usize),  // Target desktop index for moving window
+    TogglePin,
 }
 
 // Type alias for our shared map of last active windows
@@ -244,6 +245,10 @@ fn main() -> Result<()> {
                                     info!("Move Window Hotkey ID {} pressed, moving window to desktop index {}", id, desktop_idx);
                                     handle_move_window_to_desktop(*desktop_idx);
                                 }
+                                HotkeyAction::TogglePin => {
+                                    info!("Toggle pin hotkey ID {} pressed.", id);
+                                    toggle_foreground_window_pin();
+                                }
                             }
                         } else {
                             warn!("Received unknown hotkey ID via UserEvent: {}", id);
@@ -336,6 +341,16 @@ fn register_hotkeys(
     actions.insert(hotkey_0_move.id(), HotkeyAction::MoveWindow(9));
     registered_vec.push(hotkey_0_move);
     info!("Registered MOVE RCtrl+Shift+0 -> Desktop Index 9");
+
+    for (code, key_name) in [(Code::ArrowUp, "Up"), (Code::KeyW, "W")] {
+        let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), code);
+        manager
+            .register(hotkey)
+            .context(format!("Failed to register Ctrl+Alt+{}", key_name))?;
+        actions.insert(hotkey.id(), HotkeyAction::TogglePin);
+        registered_vec.push(hotkey);
+        info!("Registered Ctrl+Alt+{} to toggle window pinning.", key_name);
+    }
 
     info!("All hotkeys registration attempted.");
     Ok(())
@@ -540,6 +555,29 @@ fn handle_move_window_to_desktop(target_desktop_idx_0_based: usize) {
     }
 }
 
+fn toggle_foreground_window_pin() {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        error!("Failed to get foreground window handle for pin toggle.");
+        return;
+    }
+
+    match winvd::is_pinned_window(hwnd) {
+        Ok(true) => match winvd::unpin_window(hwnd) {
+            Ok(()) => info!("Unpinned foreground window {:?}.", hwnd),
+            Err(e) => error!("Failed to unpin foreground window {:?}: {:?}", hwnd, e),
+        },
+        Ok(false) => match winvd::pin_window(hwnd) {
+            Ok(()) => info!("Pinned foreground window {:?} on all desktops.", hwnd),
+            Err(e) => error!("Failed to pin foreground window {:?}: {:?}", hwnd, e),
+        },
+        Err(e) => error!(
+            "Failed to check pin state for foreground window {:?}: {:?}",
+            hwnd, e
+        ),
+    }
+}
+
 fn setup_low_level_keyboard_hook(proxy: EventLoopProxy<CustomEvent>) -> Result<()> {
     {
         let mut guard = EVENT_PROXY.lock().unwrap_or_else(|p| p.into_inner());
@@ -643,7 +681,8 @@ fn show_about_dialog() {
         "{}\nVersion: {}\n\n\
         Allows switching virtual desktops 1-10 using RCtrl + <Number> (RCtrl+0 for Desktop 10).\n\
         As well as switching to the next and previous desktop via Ctrl + Win + Left/Right Arrow, overriding Windows' default behavior (sluggish animation when animations are on).\n\
-        Move the focused window to the next/previous desktop via Ctrl + Alt + Left/Right Arrow.\n\n\
+        Move the focused window to the next/previous desktop via Ctrl + Alt + Left/Right Arrow.\n\
+        Toggle the focused window on all desktops via Ctrl + Alt + Up (or Ctrl + Alt + W).\n\n\
         Author: Joona Kulmala <jmkulmala@gmail.com>.\n\n\
         Contributor(s): Ege Karadeniz <ege.karadeniz@yahoo.com>.",
         APP_NAME,
